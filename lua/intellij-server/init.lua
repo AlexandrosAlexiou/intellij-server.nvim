@@ -48,6 +48,9 @@ local M = {}
 ---@field tests IntellijTestConfig? Settings of test runs (the VS Code `java.test.config` setting).
 ---@field default_sdk string? JDK home the server uses for symbol resolution when a project pins none
 ---   (initializationOptions.defaultSdk, the VS Code `intellij.jdkForSymbolResolution` setting).
+---@field completion table? Completion settings, sent as they are (initializationOptions.completion, the
+---   VS Code `intellij.completion.*` settings; server 1.0.162+): `{ caseSensitivity = "none" }` ignores
+---   the case of the typed prefix, "firstLetter" (the server's default) matches the first letter, "all" every letter.
 ---@field connection IntellijServerConnection? How the client talks to the server (default: stdio).
 ---@field libraries IntellijLibraryOpts? External Libraries tree (:IntellijServerLibraries).
 
@@ -56,6 +59,10 @@ local M = {}
 ---@field env table<string, string>? Extra environment of the test process.
 ---@field cwd string? Working directory of the test process (default: the module's).
 ---@field tags string[]? JUnit Platform tag filter: a tag runs only tests carrying it, "!tag" excludes.
+---@field env_file string? File of `KEY=VALUE` lines with more environment; `env` wins.
+---@field java_exec string? The java executable that runs the tests (default: the module's JDK).
+---@field class_paths string[]? Entries added to the class path of the module's test runtime.
+---@field module_paths string[]? Entries added to its module path.
 
 ---@class IntellijServerConnection
 ---@field mode "socket"|"router"? "socket" (default) connects to a single shared server over TCP
@@ -373,15 +380,18 @@ function M.start(bufnr)
 
   local capabilities = vim.lsp.protocol.make_client_capabilities()
   -- License state and activation are ours to show (intellij-server.licensing),
-  -- as the VS Code client declares. The other flags advertise the intellij/*
-  -- protocol additions this client implements, so the server only sends the
-  -- ones it can actually drive (VS Code sets the same set).
+  -- and so are the server's own `intellij/*` messages
+  -- (intellij-server.extensions), as the VS Code client declares. Since
+  -- server 1.0.162 these capabilities are what turns each message on; without
+  -- one the server goes ahead silently (nothing reaches the clipboard, an
+  -- extracted variable is not renamed, a form's defaults are taken).
   capabilities.experimental = vim.tbl_extend("force", capabilities.experimental or {}, {
     licensingUi = true,
     conflictView = true,
     actionChooser = true,
     copyToClipboard = true,
     runEditorCommand = true,
+    editOptions = true,
   })
   if M.config.capabilities then
     capabilities = vim.tbl_deep_extend("force", capabilities, M.config.capabilities)
@@ -418,12 +428,14 @@ function M.start(bufnr)
   end
 
   local init_options = {
-    -- Opt in to the server's own protocol additions (intellij-server.extensions)
-    -- and to actions resolved only when run, which is when a choice between
-    -- their variants arrives as intellij/chooseAction — the VS Code client's
-    -- settings.
-    intellijExtensions = true,
+    -- Actions are resolved only when run, which is when a choice between their
+    -- variants arrives as intellij/chooseAction — the VS Code client's setting.
     lazyIntentions = true,
+    -- Inspections follow the project's .idea/inspectionProfiles, as in the
+    -- IDE (and the VS Code client since 1.0.162), which is what makes the
+    -- "Disable inspection" action count (see extensions.apply_edit).
+    importInspectionProfile = true,
+    completion = M.config.completion,
   }
 
   -- Explicit project imports, mirroring the VS Code `intellij.projects`

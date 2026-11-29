@@ -67,6 +67,8 @@ Launch configurations support:
 | `args`        | `string[]` | Program arguments |
 | `vmArgs`      | `string[]` | JVM arguments, e.g. `{ "-Xmx512m", "-ea" }` |
 | `env`         | `table`    | Extra environment variables for the launched process |
+| `envFile`     | `string`   | File of `KEY=VALUE` lines with more of them (`#` comments, optional `export`, optional quotes); a variable in `env` wins |
+| `javaExec`    | `string`   | The `java` executable to run with (`tool = "java"`). Default: the module's JDK |
 | `cwd`         | `string`   | Working directory |
 | `tool`        | `string`   | `"java"`, `"gradle"` or `"bazel"` — see above. Default: the server's choice |
 | `projectPath` | `string`   | Gradle project to run in (`":app"`) or Bazel target. Default: the module's |
@@ -79,17 +81,25 @@ Launch configurations support:
 The server runs the program itself and streams its stdout and stderr as DAP output events.
 With `integratedTerminal` (the default) or `externalTerminal` the plugin writes them into a
 terminal buffer in a bottom split (`intellij://run/…`), one per session in the same window,
-like the VS Code extension's run terminal. `internalConsole` sends them to the DAP REPL. The
-program gets no stdin either way — one that waits for input hangs.
+like the VS Code extension's run terminal. `internalConsole` sends them to the DAP REPL.
+
+The terminal buffer is also the program's stdin (server 1.0.162+): enter terminal mode in it
+(`i`) and type — a line goes to the program on Enter, Backspace edits it, and `Ctrl-C` ends the
+session. A program started with `internalConsole` or `none` gets no stdin.
+
+`gf` on a stack trace line, in the terminal buffer or the build log, opens the code of that
+frame in the window you came from (several candidates land in the quickfix list). The server
+resolves the frame against the code as it is now. For a trace in any other buffer, call
+`require("intellij-server.navigation").stack_frame()` on the line.
 
 ### Managing the program terminal
 
 **Hide** the `intellij://run/…` window by closing it (`<C-w>q`); the program keeps running and its
 output keeps collecting in the buffer (`:ls` lists it, `:sb N` shows it again). The next launch
 opens the split again and replaces a finished run's buffer. **Stop** the program with `:DapTerminate` (or
-`require("dap").terminate()`) — a `Run` lens launch (`noDebug`) has a DAP session behind it too.
-The terminal buffer only shows output: `Ctrl-C` in it or deleting it does not reach the program,
-which the server runs.
+`require("dap").terminate()`) — a `Run` lens launch (`noDebug`) has a DAP session behind it too —
+or with `Ctrl-C` in the terminal buffer's terminal mode. Deleting the buffer does not reach the
+program, which the server runs.
 
 Example custom configuration:
 
@@ -163,6 +173,13 @@ require("intellij-server").setup({
   tests = { vm_args = { "-Xmx1g" }, env = { SPRING_PROFILES_ACTIVE = "test" }, tags = { "!slow" } },
 })
 ```
+
+It also takes `env_file` (a file of `KEY=VALUE` lines; `env` wins), `java_exec`
+(the `java` that runs the tests instead of the module's JDK) and `class_paths` /
+`module_paths` (entries added to the module's test runtime).
+
+`:IntellijServerGoToTest` goes from a class to its tests and from a test back
+to the class it tests (server 1.0.162+).
 
 The test at the cursor is the last test method declared at or above the cursor
 line, or the class when the cursor is above the first one. `module` runs the

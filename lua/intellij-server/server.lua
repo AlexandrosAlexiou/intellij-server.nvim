@@ -56,8 +56,8 @@ end
 --- Command and environment of `connection.mode = "router"`: the
 --- `lsp-router` shipped next to the server binary (1.0.86+), which is what
 --- the VS Code extension launches. It speaks LSP on stdio and routes it to
---- the server of the workspace, starting one (`--socket=127.0.0.1:0
---- --multi-client`, stopped 10 s after its last editor leaves) when none
+--- the server of the workspace, starting one (`--unix-socket <path>
+--- --multi-client` since 1.0.162, stopped 10 s after its last editor leaves) when none
 --- serves it yet, so editors on the same root share one server. Each server
 --- gets its own config/system directory under the cache root from the
 --- router, so the environment leaves idea.config.path and idea.system.path

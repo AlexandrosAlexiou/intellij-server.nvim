@@ -9,7 +9,13 @@ end, { desc = "Start IntelliJ LSP server for the current buffer" })
 
 vim.api.nvim_create_user_command("IntellijServerStop", function()
   local process = require("intellij-server.process")
-  if process.kill_socket_server() then
+  -- A router-started server is not found by its command line (a unix socket
+  -- since server 1.0.162): it is asked to stop.
+  if require("intellij-server.connection").opts().mode == "router" then
+    process.stop_router_servers(function()
+      vim.notify("[intellij-server] Server stopped.", vim.log.levels.INFO)
+    end)
+  elseif process.kill_socket_server() then
     vim.notify("[intellij-server] Shared server stopped.", vim.log.levels.INFO)
   else
     vim.notify("[intellij-server] No shared server process found.", vim.log.levels.WARN)
@@ -20,6 +26,12 @@ end, {
 
 vim.api.nvim_create_user_command("IntellijServerRestart", function()
   local process = require("intellij-server.process")
+  if require("intellij-server.connection").opts().mode == "router" then
+    process.stop_router_servers(function()
+      require("intellij-server").start()
+    end)
+    return
+  end
   process.kill_socket_server()
 
   -- Restart once the old clients have actually stopped, not after a guess.
@@ -112,6 +124,10 @@ end, {
   end,
   desc = "Run the test at the cursor, or of the file or module (! to debug it) — requires nvim-dap",
 })
+
+vim.api.nvim_create_user_command("IntellijServerGoToTest", function()
+  require("intellij-server.tests").go_to_test()
+end, { desc = "Go to the tests of the class at the cursor, or from a test to what it tests" })
 
 vim.api.nvim_create_user_command("IntellijServerAttach", function(cmd_opts)
   require("intellij-server.dap").attach(cmd_opts.args)

@@ -89,6 +89,22 @@ function M.start_debug_server(callback)
   end, 0)
 end
 
+--- The variables of an environment file: `KEY=VALUE` lines, `#` comments,
+--- an optional `export`, a value optionally in quotes.
+--- shortcut: no escapes and no multi-line values; use a dotenv parser if a file needs them.
+---@param lines string[]
+---@return table<string, string>
+function M.parse_env(lines)
+  local env = {}
+  for _, line in ipairs(lines) do
+    local key, value = line:gsub("^%s*export%s+", ""):match("^%s*([%w_.-]+)%s*=%s*(.-)%s*$")
+    if key then
+      env[key] = value:match('^"(.*)"$') or value:match("^'(.*)'$") or value:gsub("%s+#.*$", "")
+    end
+  end
+  return env
+end
+
 --- Since server 1.0.86 the adapter resolves a launch itself, like the VS Code
 --- extension's (dap.ts): it builds the module with its build tool, takes the
 --- classpath, JDK, module path and working directory from the project model,
@@ -112,20 +128,79 @@ function M.enrich_config(config, on_config)
     return
   end
   config.console = config.console or "integratedTerminal"
+  -- The adapter knows no `envFile`: as in the VS Code client, the file is read
+  -- into `env` here, where a variable of `env` wins.
+  if config.envFile then
+    local ok, lines = pcall(vim.fn.readfile, vim.fn.expand(config.envFile))
+    if not ok then
+      notify(('Cannot read the envFile "%s"'):format(config.envFile))
+      return
+    end
+    config.env = vim.tbl_extend("keep", config.env or {}, M.parse_env(lines))
+    config.envFile = nil
+  end
   on_config(config)
 end
 
----@type table<integer, { chan: integer, buf: integer }> running session id -> its terminal
+---@type table<integer, { chan: integer, buf: integer, line: string }> running session id -> its terminal
 local terminals = {}
 local run_win ---@type integer?
+
+local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
+
+--- Keys typed into the terminal of a running session. Nothing runs in the
+--- terminal — the server runs the program — so it shows nothing of what is
+--- typed and has no line to send by itself: echo, Backspace and Enter are done
+--- here, as a terminal in cooked mode does them, and a finished line goes to
+--- the program's stdin (`intellij/processInput`, server 1.0.162+). Ctrl-C
+--- ends the session. Escape sequences (arrow keys) are ignored.
+---@param session table nvim-dap session
+---@param data string
+local function terminal_input(session, data)
+  local terminal = terminals[session.id]
+  if not terminal then
+    return -- the session ended: its terminal only shows the output now
+  end
+  local echo, sent = "", ""
+  for key in data:gsub("\27%[[%d;?]*[ -/]*[@-~]", ""):gsub("\27O?.?", ""):gsub("\r\n", "\r"):gmatch(CHAR) do
+    if key == "\r" or key == "\n" then
+      sent = sent .. terminal.line .. "\n"
+      echo = echo .. "\r\n"
+      terminal.line = ""
+    elseif key == "\127" or key == "\b" then
+      if terminal.line ~= "" then
+        terminal.line = terminal.line:gsub(CHAR .. "$", "")
+        echo = echo .. "\b \b"
+      end
+    elseif key == "\3" then
+      -- What :DapTerminate does, for the session of this terminal.
+      dap.set_session(session)
+      dap.terminate()
+    elseif key >= " " then
+      terminal.line = terminal.line .. key
+      echo = echo .. key
+    end
+  end
+  vim.api.nvim_chan_send(terminal.chan, echo)
+  -- The lines of one chunk (a paste) go in one request, so they arrive in order.
+  if sent ~= "" then
+    session:request("intellij/processInput", { text = sent }, function(err)
+      if err then
+        vim.api.nvim_chan_send(terminal.chan, ("\r\nThe input did not reach the program: %s\r\n"):format(err.message or vim.inspect(err)))
+      end
+    end)
+  end
+end
 
 --- Show the output of a session that is not a test run. The server runs the
 --- program itself, so a terminal console gets no runInTerminal request: like
 --- the VS Code extension's run terminal, its output goes into a terminal
---- buffer, one per session, in a reused bottom split. Closing the window hides
---- the buffer; a finished run's buffer is wiped when the next run replaces
---- it. Other consoles append to the REPL as nvim-dap would. `telemetry` is
---- what `console = "none"` turns the output into.
+--- buffer, one per session, in a reused bottom split; what is typed there in
+--- terminal mode goes to the program (terminal_input), and `gf` on a stack
+--- frame opens its code. Closing the window hides the buffer; a finished
+--- run's buffer is wiped when the next run replaces it. Other consoles append
+--- to the REPL as nvim-dap would. `telemetry` is what `console = "none"` turns
+--- the output into.
 ---@param session table nvim-dap session
 ---@param body table DAP output event body
 function M.show_output(session, body)
@@ -157,7 +232,15 @@ function M.show_output(session, body)
       vim.api.nvim_set_current_win(current)
     end
     pcall(vim.api.nvim_buf_set_name, buf, ("intellij://run/%d/%s"):format(session.id, session.config.name))
-    terminal = { chan = vim.api.nvim_open_term(buf, {}), buf = buf }
+    local chan = vim.api.nvim_open_term(buf, {
+      on_input = function(_, _, _, data)
+        terminal_input(session, data)
+      end,
+    })
+    vim.keymap.set("n", "gf", function()
+      require("intellij-server.navigation").stack_frame()
+    end, { buffer = buf, desc = "Go to the code of the stack frame" })
+    terminal = { chan = chan, buf = buf, line = "" }
     terminals[session.id] = terminal
   end
   vim.api.nvim_chan_send(terminal.chan, (body.output:gsub("\r?\n", "\r\n")))
@@ -316,6 +399,10 @@ function M.setup()
   --   args        (string[])  program arguments
   --   vmArgs      (string[])  JVM arguments, e.g. { "-Xmx512m", "-ea" }
   --   env         (table)     extra environment variables for the process
+  --   envFile     (string)    file of KEY=VALUE lines with more of them; a
+  --               variable in `env` wins
+  --   javaExec    (string)    the java executable to run with (tool "java";
+  --               default: the module's JDK)
   --   cwd         (string)    working directory (default: the module's)
   --   stepFilters (table)     { skipClasses = { "java.*" }, skipSynthetics,
   --               skipConstructors, skipGetters, skipClassLoaders }
