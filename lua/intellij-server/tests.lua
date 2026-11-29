@@ -109,6 +109,29 @@ local function top_level_classes(items)
   end, items)
 end
 
+--- Go to the tests of the class at the cursor, or from a test to what it
+--- tests (`intellij/relatedTests`, server 1.0.162+): the server picks the
+--- direction by where the cursor is, as the IDE's Go to Test does.
+function M.go_to_test()
+  local client = lsp_client(0)
+  if not client then
+    notify("intellij-server is not attached to this buffer")
+    return
+  end
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  client:request("intellij/relatedTests", params, function(err, result)
+    if err or type(result) ~= "table" then
+      notify("Go to Test failed: " .. (err and err.message or vim.inspect(result)))
+      return
+    end
+    local empty = result.isTest and "No test subjects found" or "No tests found"
+    if type(result.sourceName) == "string" then
+      empty = ("%s for %s"):format(empty, result.sourceName)
+    end
+    require("intellij-server.navigation").show_locations(result.targets or {}, client, "Go to Test", empty)
+  end, 0)
+end
+
 -- Service messages -----------------------------------------------------------
 
 local ESCAPES = { n = "\n", r = "\r", ["|"] = "|", ["'"] = "'", ["["] = "[", ["]"] = "]" }
@@ -439,6 +462,9 @@ function M.run_items(items, opts)
       return
     end
     for _, launch in ipairs(launches) do
+      -- The entries of the `tests` option come before the runner's.
+      local class_paths = vim.list_extend(vim.list_slice(config.class_paths or {}), launch.runtimeClasspath or {})
+      local module_paths = vim.list_extend(vim.list_slice(config.module_paths or {}), launch.runtimeModulePath or {})
       table.insert(run.launches, {
         type = "intellij",
         request = "launch",
@@ -449,11 +475,13 @@ function M.run_items(items, opts)
         -- test runtime, with the runner's jars added.
         file = type(launch.file) == "string" and launch.file or vim.uri_to_fname(uri),
         tool = "java",
-        additionalClassPaths = launch.runtimeClasspath,
         -- Left out when empty: an empty Lua table goes out as a JSON object.
-        additionalModulePaths = not vim.tbl_isempty(launch.runtimeModulePath or {}) and launch.runtimeModulePath or nil,
+        additionalClassPaths = not vim.tbl_isempty(class_paths) and class_paths or nil,
+        additionalModulePaths = not vim.tbl_isempty(module_paths) and module_paths or nil,
         vmArgs = config.vm_args,
         env = config.env,
+        envFile = config.env_file,
+        javaExec = config.java_exec and vim.fn.expand(config.java_exec) or nil,
         cwd = config.cwd and vim.fn.fnamemodify(vim.fn.expand(config.cwd), ":p") or nil,
         noDebug = not opts.debug,
         -- The output comes back as `telemetry` output events: the build's,

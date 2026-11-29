@@ -21,6 +21,7 @@
 | `:IntellijServerFormat` | Format the buffer with IntelliJ's code-style engine (`:IntellijServerFormat!` runs async) |
 | `:IntellijServerRun [main.Class] [args...]` | Run a main class with program arguments (`:IntellijServerRun!` debugs it) |
 | `:IntellijServerTest [cursor\|file\|module]` | Run the test at the cursor, or every test of the file or module (`:IntellijServerTest!` debugs them) |
+| `:IntellijServerGoToTest` | Go to the tests of the class at the cursor, or from a test to the class it tests; several targets land in the quickfix list (server 1.0.162+) |
 | `:IntellijServerAttach [port]` | Attach the debugger to a JVM over JDWP (default 5005) |
 | `:IntellijServerLicense [subcommand]` | Show the license (`status`, the default) or activate one: `login` (JetBrains Account, in the browser), `subscription`, `trial`, `code [activation code]`, `server [url]`, `authorize [address]` (finish a license server sign-in over SSH), `logout` |
 
@@ -58,9 +59,9 @@ Not provided by the server: go to declaration, range/on-type formatting, selecti
 ## Refactoring prompts (the server's own protocol)
 
 IntelliJ's refactorings and intentions ask questions mid-way that LSP has no
-message for, so the server defines its own. The plugin opts in to them
-(`initializationOptions.intellijExtensions`, as the VS Code extension does)
-and answers each with the Neovim equivalent:
+message for, so the server defines its own. The plugin opts in to them (one
+experimental client capability each since server 1.0.162, as the VS Code
+extension declares) and answers each with the Neovim equivalent:
 
 | Server message | What it is | Neovim |
 |---|---|---|
@@ -68,6 +69,13 @@ and answers each with the Neovim equivalent:
 | `intellij/showConflicts` | a refactoring found problems (a private member becoming inaccessible) and asks whether to go ahead | a confirm prompt with the conflicts, which also land in the quickfix list for `:copen` afterwards |
 | `intellij/runEditorCommand` | an edit that wants the editor to follow up: start a rename on the new name, open completion, show parameter hints | `vim.lsp.buf.rename()`, LSP completion, `vim.lsp.buf.signature_help()` |
 | `intellij/copyToClipboard` | an action that produces text instead of an edit | the `+` and `"` registers |
+| `intellij/editOptions` | an action that needs options first — *Bind method parameters to fields* asks which parameters | a numbered menu of the options: a number changes that option, the last entry submits, anything else cancels the action |
+
+The inspection actions (*Inspection '…'…* → *Disable inspection*, server
+1.0.162+) change the project's inspection profile,
+`.idea/inspectionProfiles/Project_Default.xml`. The plugin saves that file as
+soon as the server has edited it, which is when the server applies it; the
+profile is the one the IDE uses for the project.
 
 Actions are also requested lazily (`lazyIntentions`), so a code action list
 is cheap to compute and the choice above is only asked for the action you run.
