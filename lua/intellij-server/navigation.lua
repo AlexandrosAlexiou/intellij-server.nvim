@@ -234,6 +234,52 @@ local function handle_directory_buffer(bufnr)
   M.open_directory(path)
 end
 
+--- Go to the one location, or list several in the quickfix window, as
+--- Neovim's own go-to-definition does. `empty` is what to say for none.
+---@param locations lsp.Location[]
+---@param client vim.lsp.Client
+---@param title string
+---@param empty string
+function M.show_locations(locations, client, title, empty)
+  if #locations == 0 then
+    vim.notify("[intellij-server] " .. empty, vim.log.levels.WARN)
+  elseif #locations == 1 then
+    vim.lsp.util.show_document(locations[1], client.offset_encoding, { focus = true })
+  else
+    vim.fn.setqflist({}, " ", { title = title, items = vim.lsp.util.locations_to_items(locations, client.offset_encoding) })
+    vim.cmd("botright copen")
+  end
+end
+
+--- Go to the code of the stack trace frame under the cursor
+--- (`jetbrains.stackTrace.resolve`, server 1.0.162+) — `gf` in the run
+--- terminal and the build log; usable from any buffer that holds a trace. The
+--- server resolves the frame now, against the code as it is, and refines it by
+--- the line above (the call the frame made), so that line goes along.
+function M.stack_frame()
+  local client = vim.lsp.get_clients({ name = "intellij-server" })[1]
+  if not client then
+    vim.notify("[intellij-server] intellij-server is not running", vim.log.levels.WARN)
+    return
+  end
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  -- shortcut: a frame longer than a terminal buffer is wide wraps and is not recognized; join wrapped rows if that bites.
+  local lines = vim.api.nvim_buf_get_lines(0, math.max(row - 2, 0), row, false)
+  local from_output = vim.bo.buftype ~= ""
+  local arguments = { { lines = lines } }
+  client:request("workspace/executeCommand", { command = "jetbrains.stackTrace.resolve", arguments = arguments }, function(err, result)
+    if err then
+      vim.notify("[intellij-server] Failed to resolve the stack trace: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
+      return
+    end
+    -- The log or terminal split stays as it is: the code opens in the window the cursor came from.
+    if from_output then
+      vim.cmd("wincmd p")
+    end
+    M.show_locations(type(result) == "table" and result[#result] or {}, client, "Stack frame", "No source found for this frame")
+  end, 0)
+end
+
 --- Catch a package directory that reached Neovim from a mixed answer or a picker
 --- of the user's own, rather than through the response handler above.
 function M.setup()

@@ -1,16 +1,18 @@
 --- The server's own additions to LSP: the `intellij/*` notifications and
---- requests it sends to a client that enabled them with
---- `initializationOptions.intellijExtensions` (the VS Code extension always
---- does), plus the import status it reports to every client.
+--- requests it sends to a client that declared the experimental capability of
+--- each (see intellij-server.start; the VS Code extension always does), plus
+--- the import status it reports to every client.
 ---
 --- Each one is something an IDE would do for the server mid-feature: run an
 --- editor action after an edit, let the user choose between the ways a
---- refactoring can go, confirm it despite conflicts, put text on the clipboard.
+--- refactoring can go, confirm it despite conflicts, put text on the
+--- clipboard, fill in the options of an action.
 ---
 ---   intellij/runEditorCommand      editor action to run after an edit (notification)
 ---   intellij/chooseAction          pick one of several continuations (notification)
 ---   intellij/showConflicts         go ahead despite conflicts? (request)
 ---   intellij/copyToClipboard       text for the clipboard (notification)
+---   intellij/editOptions           the options an action asks for first (request)
 ---   intellij/workspaceImportStatus folders the server will not import (notification)
 ---   intellij/workspaceImportState  import phase per folder (notification)
 local M = {}
@@ -153,6 +155,133 @@ local function copy_to_clipboard(params)
   vim.fn.setreg('"', params.content)
 end
 
+-- intellij/editOptions ------------------------------------------------------
+
+--- The controls of a form that hold a value, in display order. The server
+--- sends the components of an IntelliJ options pane, nested in groups, tabs
+--- and under checkboxes; the menu below is flat.
+---@param components table[]?
+---@param fields table[]
+local function collect_fields(components, fields)
+  for _, component in ipairs(components or {}) do
+    if component.bindId then
+      table.insert(fields, component)
+    end
+    for _, column in ipairs(component.columns or {}) do
+      table.insert(fields, { kind = "stringList", bindId = column.bindId, label = vim.trim((component.label or "") .. " " .. (column.name or "")) })
+    end
+    collect_fields(component.children, fields)
+    collect_fields(component.checkboxes, fields)
+    for _, tab in ipairs(component.tabs or {}) do
+      collect_fields(tab.children, fields)
+    end
+  end
+end
+
+--- An action that needs options first — which parameters become fields, the
+--- name and visibility of what it generates — sends a form: its controls and
+--- the value of each under its `bindId`. Like showConflicts this is a request
+--- the server waits on, so the form is a blocking menu: a number changes that
+--- option, the last one submits, anything else cancels the action. The server
+--- sends the form again with `errors` when a value is not valid.
+---@param params { title: string, components: table[], values: table<string, any>, errors?: table<string, string>, okLabel: string }
+---@return { values?: table<string, any> }
+local function edit_options(params)
+  local values = params.values or vim.empty_dict()
+  local fields = {}
+  collect_fields(params.components, fields)
+  while true do
+    local lines, actions = { params.title }, {}
+    local function row(text, action)
+      table.insert(actions, action)
+      table.insert(lines, ("%d. %s"):format(#actions, text))
+    end
+    for _, field in ipairs(fields) do
+      local id, kind = field.bindId, field.kind or "checkbox" -- a checkbox of a panel comes without its kind
+      local problem = (params.errors or {})[id]
+      local label = (field.label or vim.trim((field.prefix or "") .. " " .. (field.suffix or ""))) .. (problem and ("  ← " .. problem) or "")
+      if kind == "checkbox" then
+        row(("[%s] %s"):format(values[id] == true and "x" or " ", label), function()
+          values[id] = values[id] ~= true
+        end)
+      elseif kind == "multiSelector" then
+        -- The value is the indexes of the selected elements.
+        for index, element in ipairs(field.elements or {}) do
+          local selected = vim.list_contains(values[id] or {}, index - 1)
+          row(("[%s] %s%s"):format(selected and "x" or " ", element.text, index == 1 and problem and ("  ← " .. problem) or ""), function()
+            if not field.multiple then
+              values[id] = { index - 1 }
+            elseif selected then
+              values[id] = vim.tbl_filter(function(other)
+                return other ~= index - 1
+              end, values[id])
+            else
+              values[id] = vim.list_extend({ index - 1 }, values[id] or {})
+              table.sort(values[id])
+            end
+          end)
+        end
+      elseif kind == "dropdown" then
+        local current = vim.iter(field.options):find(function(option)
+          return option.key == values[id]
+        end)
+        row(("%s: %s"):format(label, current and current.label or ""), function()
+          local choices = { label }
+          for index, option in ipairs(field.options) do
+            table.insert(choices, ("%d. %s"):format(index, option.label))
+          end
+          local option = field.options[vim.fn.inputlist(choices)]
+          values[id] = option and option.key or values[id]
+        end)
+      else
+        -- shortcut: a list is edited as one comma-separated line, so an entry cannot hold a comma; give it its own menu if one has to.
+        local list = kind == "stringList"
+        local shown = list and table.concat(values[id] or {}, ", ") or tostring(values[id] == nil and "" or values[id])
+        row(("%s: %s"):format(label, shown), function()
+          local text = vim.fn.input({ prompt = label .. ": ", default = shown, cancelreturn = shown })
+          if list then
+            values[id] = vim.split(text, "%s*,%s*", { trimempty = true })
+          else
+            values[id] = kind == "number" and tonumber(text) or text
+          end
+        end)
+      end
+    end
+    table.insert(lines, ("%d. %s"):format(#actions + 1, params.okLabel or "OK"))
+
+    local choice = vim.fn.inputlist(lines)
+    if choice == #actions + 1 then
+      return { values = values }
+    elseif not actions[choice] then
+      return vim.empty_dict()
+    end
+    actions[choice]()
+  end
+end
+
+-- workspace/applyEdit -------------------------------------------------------
+
+--- The inspection actions (server 1.0.162+: "Disable inspection", an
+--- inspection's options) edit the project's inspection profile,
+--- .idea/inspectionProfiles/*.xml, and the server reads that file from disk.
+--- Neovim applies an edit to a buffer and leaves it unsaved — for a file
+--- nobody has open, a hidden one — so the action would change nothing. Save
+--- the profile once the edit is in.
+---@param params lsp.ApplyWorkspaceEditParams
+---@param ctx lsp.HandlerContext
+local function apply_edit(err, params, ctx)
+  local response = vim.lsp.handlers["workspace/applyEdit"](err, params, ctx)
+  for _, change in ipairs(vim.tbl_get(params, "edit", "documentChanges") or {}) do
+    local uri = change.textDocument and change.textDocument.uri
+    if uri and uri:find("/%.idea/inspectionProfiles/[^/]+%.xml$") then
+      vim.api.nvim_buf_call(vim.uri_to_bufnr(uri), function()
+        vim.cmd("silent! write")
+      end)
+    end
+  end
+  return response
+end
+
 -- intellij/workspaceImportStatus --------------------------------------------
 
 --- Workspace folders whose import the server will not start on its own —
@@ -234,6 +363,10 @@ function M.handlers()
     ["intellij/copyToClipboard"] = function(_, params)
       copy_to_clipboard(params)
     end,
+    ["intellij/editOptions"] = function(_, params)
+      return edit_options(params)
+    end,
+    ["workspace/applyEdit"] = apply_edit,
     ["intellij/workspaceImportStatus"] = function(_, params)
       import_status(params)
     end,

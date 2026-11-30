@@ -2,7 +2,8 @@
 ---
 --- The server does not put the inserted text in its completion items. Each item
 --- comes back with an *empty* `textEdit` (newText = "", zero-width range) plus a
---- `command` (`jetbrains.java.completion.apply` / `jetbrains.kotlin.completion.apply`).
+--- `command` (`jetbrains.kotlin.completion.apply`; Java had one too until server
+--- 0.0.12 gave its items real text edits, and 1.0.162 dropped the command).
 --- The real text, imports and caret are applied server-side: when the client
 --- runs that command the server replies with `workspace/applyEdit` (text +
 --- imports) and `window/showDocument` (caret). VS Code's language client inserts
@@ -72,7 +73,7 @@ local function edit_key(edit)
 end
 
 -- True for items that defer their insertion to the server's apply command
--- (jetbrains.java.completion.apply / jetbrains.kotlin.completion.apply).
+-- (jetbrains.kotlin.completion.apply).
 local function is_command_driven(item)
   return type(item) == "table"
     and type(item.command) == "table"

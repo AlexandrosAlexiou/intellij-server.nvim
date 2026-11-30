@@ -393,6 +393,43 @@ function M.await_clients_stopped(timeout_ms, cb)
   )
 end
 
+--- Router mode: stop every client of this editor together with the server it
+--- uses, then call `cb`. Stopping a client alone ends only its session: the
+--- server lives on for 10 s, and a router started in that time attaches to it
+--- again, so nothing would restart. `intellij/stopServer` (server 1.0.162+)
+--- makes the end of the session stop the whole process — for the other
+--- editors on that root too — and answers its pid, which is waited for: the
+--- next server needs the workspace database the old one holds until it exits.
+--- A server without the request just loses this client.
+---@param cb fun()
+function M.stop_router_servers(cb)
+  local pids = {}
+  for _, client in ipairs(vim.lsp.get_clients({ name = "intellij-server" })) do
+    local response = client:request_sync("intellij/stopServer", nil, 2000)
+    local pid = response and type(response.result) == "table" and tonumber(response.result.pid)
+    if pid then
+      table.insert(pids, pid)
+    end
+    require("intellij-server.connection").mark_stopped(client.id)
+    client:stop(true)
+  end
+  poll_until(
+    function(done)
+      done(not vim.iter(pids):any(function(pid)
+        return uv.kill(pid, 0) == 0
+      end))
+    end,
+    100,
+    30000,
+    function(stopped)
+      if not stopped then
+        vim.notify("[intellij-server] The server did not stop within 30 s (pid " .. table.concat(pids, ", ") .. ").", vim.log.levels.ERROR)
+      end
+      M.await_clients_stopped(3000, cb)
+    end
+  )
+end
+
 --- Clean the current project's workspace caches and restart its server.
 --- Other projects' servers and caches are untouched. Shared
 --- server closes and flushes a workspace as soon as its client disconnects
@@ -421,6 +458,11 @@ function M.clean_and_restart()
   vim.notify("[intellij-server] Stopping LSP for " .. root_dir .. "...", vim.log.levels.INFO)
 
   if client then
+    -- A router-started server would hold the caches for another 10 s; ask it to
+    -- stop with this session instead (see stop_router_servers).
+    if require("intellij-server.connection").opts().mode == "router" then
+      client:request_sync("intellij/stopServer", nil, 2000)
+    end
     -- Prevent the connection module from automatically reconnecting.
     require("intellij-server.connection").mark_stopped(client.id)
     client:stop(true)

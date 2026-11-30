@@ -28,6 +28,9 @@ local function get_buf()
   vim.bo[bufnr].bufhidden = "hide"
   vim.bo[bufnr].swapfile = false
   vim.bo[bufnr].filetype = "intellij-build-log"
+  vim.keymap.set("n", "gf", function()
+    require("intellij-server.navigation").stack_frame()
+  end, { buffer = bufnr, desc = "Go to the code of the stack frame" })
   return bufnr
 end
 

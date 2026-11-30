@@ -158,9 +158,19 @@ require("intellij-server").setup({
   -- Settings of test runs (VS Code: java.test.config). vm_args and env go to
   -- the test process, cwd replaces the module's directory, and tags filters
   -- JUnit Platform tests: "fast" runs only tests tagged fast, "!slow" skips
-  -- the slow ones.
+  -- the slow ones. env_file adds the KEY=VALUE lines of a file (env wins),
+  -- java_exec runs the tests on another JDK's java, and class_paths /
+  -- module_paths add entries to the module's test runtime.
   -- tests = { vm_args = { "-Xmx1g" }, env = { SPRING_PROFILES_ACTIVE = "test" }, tags = { "!slow" } },
   tests = nil,
+
+  -- Completion settings, sent to the server as they are
+  -- (initializationOptions.completion; VS Code: intellij.completion.*; server
+  -- 1.0.162+). caseSensitivity is IntelliJ's "Match case": "firstLetter" (the
+  -- server's default) offers String for `S` but not for `s`, "none" ignores
+  -- case, "all" matches every letter. Read at server start.
+  -- completion = { caseSensitivity = "none" },
+  completion = nil,
 
   -- JDK home used for symbol resolution when a project pins none
   -- (initializationOptions.defaultSdk; VS Code: intellij.jdkForSymbolResolution).
