@@ -373,8 +373,16 @@ function M.start(bufnr)
 
   local capabilities = vim.lsp.protocol.make_client_capabilities()
   -- License state and activation are ours to show (intellij-server.licensing),
-  -- as the VS Code client declares.
-  capabilities.experimental = vim.tbl_extend("force", capabilities.experimental or {}, { licensingUi = true })
+  -- as the VS Code client declares. The other flags advertise the intellij/*
+  -- protocol additions this client implements, so the server only sends the
+  -- ones it can actually drive (VS Code sets the same set).
+  capabilities.experimental = vim.tbl_extend("force", capabilities.experimental or {}, {
+    licensingUi = true,
+    conflictView = true,
+    actionChooser = true,
+    copyToClipboard = true,
+    runEditorCommand = true,
+  })
   if M.config.capabilities then
     capabilities = vim.tbl_deep_extend("force", capabilities, M.config.capabilities)
   end
