@@ -189,6 +189,25 @@ local function reindent_template_edit(item, params)
   template_patched[edit_key(edit)] = true
 end
 
+-- Two fields of the Java items that only make sense in VS Code, and that the
+-- server sends again on resolve:
+--   * `insertText = ""` next to the real `textEdit`. blink.cmp previews a
+--     snippet item without `detail` by its insertText, so every Java item got
+--     an empty documentation window (the server sends no documentation).
+--   * `command = editor.action.triggerParameterHints` on methods, a VS Code
+--     editor command. Neovim reports it as unsupported and never calls back,
+--     so blink.cmp never reaches what it does after an accept — which
+--     includes showing the signature help the command asks for.
+local function drop_vscode_fields(item)
+  if item.insertText == "" then
+    item.insertText = nil
+  end
+  local command = type(item.command) == "table" and item.command.command
+  if type(command) == "string" and vim.startswith(command, "editor.action.") then
+    item.command = nil
+  end
+end
+
 -- Turn each command-driven item's own insertion into a no-op, keeping the apply
 -- command so the server performs the real insertion (like the VS Code client).
 local function patch_completion(result, params)
@@ -203,6 +222,7 @@ local function patch_completion(result, params)
   template_edits = {}
   template_patched = {}
   for _, item in ipairs(items) do
+    drop_vscode_fields(item)
     if is_command_driven(item) then
       edit = edit or noop_prefix_edit(params)
       item.textEdit = { range = edit.range, newText = edit.newText }
@@ -226,6 +246,7 @@ end
 -- so is anything the server resolved to something new. Documentation and other
 -- resolved fields are left untouched.
 local function patch_resolve(result)
+  drop_vscode_fields(result)
   if is_template_snippet(result) then
     local key = edit_key(result.textEdit)
     if template_patched[key] then
