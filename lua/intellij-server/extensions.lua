@@ -204,6 +204,11 @@ local function edit_options(params)
         row(("[%s] %s"):format(values[id] == true and "x" or " ", label), function()
           values[id] = values[id] ~= true
         end)
+      elseif kind == "radioButton" then
+        -- The buttons of a group share the bindId (server 1.0.245+); the value is the key of the chosen one.
+        row(("(%s) %s"):format(values[id] == field.key and "x" or " ", label), function()
+          values[id] = field.key
+        end)
       elseif kind == "multiSelector" then
         -- The value is the indexes of the selected elements.
         for index, element in ipairs(field.elements or {}) do

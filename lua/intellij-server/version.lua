@@ -1,6 +1,6 @@
 return {
-  version = "1.0.162",
-  build = "271.3588.0",
+  version = "1.0.245",
+  build = "271.4960.0",
   base_url = "https://download.jetbrains.com/language-server/intellij-server",
   -- CDN platform key -> uname sysname and normalized arch (see installer.lua).
   platforms = {

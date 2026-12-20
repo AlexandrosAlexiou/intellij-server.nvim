@@ -101,10 +101,8 @@ M.defaults = {
   capabilities = nil,
   -- Server-side hint categories default to OFF unless the client answers
   -- workspace/configuration. The server string-matches the flattened keys
-  -- against IntelliJ's declarative inlay hint optionIds — note four of these
-  -- deliberately differ from the VS Code extension's package.json, which
-  -- contributes bundle nameKeys (hints.settings.types.property, ...) the
-  -- server never matches.
+  -- against IntelliJ's declarative inlay hint optionIds, the keys of the VS
+  -- Code extension's package.json since 1.0.245.
   -- stylua: ignore
   settings = {
     -- Kotlin inlay hint categories

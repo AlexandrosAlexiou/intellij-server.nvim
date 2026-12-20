@@ -4,10 +4,11 @@
 ---   intellij.jvm.discoverTestsInFile { uri }  -> classes and methods of a file
 ---   intellij.jvm.discoverTestModules          -> module names
 ---   intellij.jvm.discoverTestsInModule name   -> classes of a module
----   intellij.jvm.resolveTestLaunch { testIds, uniqueIds, tags }
----     -> { mainClass, args, runtimeClasspath, runtimeModulePath, file }[]:
+---   intellij.jvm.resolveTestLaunch { testIds, uniqueIds, tags, profile }
+---     -> { mainClass, args, runtimeClasspath, runtimeModulePath, file, vmArgs }[]:
 ---        a JVM launch per test framework involved, running IntelliJ's own
----        JUnit starter.
+---        JUnit starter. `profile` ("run"|"debug") and `vmArgs` came with
+---        server 1.0.245.
 ---
 --- A launch runs through nvim-dap like a main class (intellij-server.dap):
 --- the adapter builds the module of `file` and runs the starter on the
@@ -455,7 +456,7 @@ function M.run_items(items, opts)
     return item.id
   end, items)
   local config = require("intellij-server").config.tests or {}
-  local request = { testIds = test_ids, uniqueIds = {}, tags = config.tags or {} }
+  local request = { testIds = test_ids, uniqueIds = {}, tags = config.tags or {}, profile = opts.debug and "debug" or "run" }
   execute(client, "intellij.jvm.resolveTestLaunch", { request }, function(err, launches)
     if err or type(launches) ~= "table" or #launches == 0 then
       notify(("%s: intellij.jvm.resolveTestLaunch failed: %s"):format(run.label, err or "no way to run these tests"))
@@ -465,6 +466,8 @@ function M.run_items(items, opts)
       -- The entries of the `tests` option come before the runner's.
       local class_paths = vim.list_extend(vim.list_slice(config.class_paths or {}), launch.runtimeClasspath or {})
       local module_paths = vim.list_extend(vim.list_slice(config.module_paths or {}), launch.runtimeModulePath or {})
+      -- The VM options the launch itself needs (server 1.0.245+) come last, as in the VS Code client.
+      local vm_args = vim.list_extend(vim.list_slice(config.vm_args or {}), launch.vmArgs or {})
       table.insert(run.launches, {
         type = "intellij",
         request = "launch",
@@ -478,7 +481,7 @@ function M.run_items(items, opts)
         -- Left out when empty: an empty Lua table goes out as a JSON object.
         additionalClassPaths = not vim.tbl_isempty(class_paths) and class_paths or nil,
         additionalModulePaths = not vim.tbl_isempty(module_paths) and module_paths or nil,
-        vmArgs = config.vm_args,
+        vmArgs = not vim.tbl_isempty(vm_args) and vm_args or nil,
         env = config.env,
         envFile = config.env_file,
         javaExec = config.java_exec and vim.fn.expand(config.java_exec) or nil,
