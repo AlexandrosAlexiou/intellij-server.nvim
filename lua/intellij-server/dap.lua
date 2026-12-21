@@ -337,6 +337,34 @@ function M.attach(port, host)
   })
 end
 
+--- Show the threads of the focused session and their stacks in a scratch
+--- buffer (`intellij/threadDump`, server 1.0.245+). The server answers for a
+--- running program as well as a paused one; `gf` on a frame opens its code.
+function M.thread_dump()
+  local session = has_dap and dap.session()
+  if not session or not session.capabilities.supportsThreadDumpRequest then
+    notify("No debug session that can get a thread dump", vim.log.levels.WARN)
+    return
+  end
+  -- An empty Lua table would go out as a JSON array.
+  session:request("intellij/threadDump", vim.empty_dict(), function(err, body)
+    if err or type(body) ~= "table" or type(body.text) ~= "string" then
+      notify("Cannot get the thread dump: " .. (err and (err.message or vim.inspect(err)) or "the debug adapter sent none"))
+      return
+    end
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(body.text, "\r?\n"))
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].bufhidden = "wipe"
+    pcall(vim.api.nvim_buf_set_name, buf, ("intellij://thread-dump/%s at %s"):format(session.config.name, os.date("%H:%M:%S")))
+    vim.keymap.set("n", "gf", function()
+      require("intellij-server.navigation").stack_frame()
+    end, { buffer = buf, desc = "Go to the code of the stack frame" })
+    vim.cmd("botright split")
+    vim.api.nvim_win_set_buf(0, buf)
+  end)
+end
+
 --- Client-side LSP commands, passed to vim.lsp.start so only our client
 --- dispatches them (see :h vim.lsp.ClientConfig).
 ---@return table<string, fun(command: lsp.Command, ctx: table)>

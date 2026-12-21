@@ -23,6 +23,7 @@
 | `:IntellijServerTest [cursor\|file\|module]` | Run the test at the cursor, or every test of the file or module (`:IntellijServerTest!` debugs them) |
 | `:IntellijServerGoToTest` | Go to the tests of the class at the cursor, or from a test to the class it tests; several targets land in the quickfix list (server 1.0.162+) |
 | `:IntellijServerAttach [port]` | Attach the debugger to a JVM over JDWP (default 5005) |
+| `:IntellijServerThreadDump` | Show the threads of the debug session and their stacks in a scratch buffer (server 1.0.245+) |
 | `:IntellijServerLicense [subcommand]` | Show the license (`status`, the default) or activate one: `login` (JetBrains Account, in the browser), `subscription`, `trial`, `code [activation code]`, `server [url]`, `authorize [address]` (finish a license server sign-in over SSH), `logout` |
 
 ## Standard LSP

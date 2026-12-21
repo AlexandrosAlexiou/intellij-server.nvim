@@ -150,6 +150,13 @@ dap.set_breakpoint(vim.fn.input("Condition: "))  -- e.g. i == 42
 dap.set_exception_breakpoints({ "uncaught" })
 ```
 
+## Thread dump
+
+`:IntellijServerThreadDump` (or `require("intellij-server.dap").thread_dump()`)
+opens the threads of the focused session and their stacks in a scratch buffer
+(server 1.0.245+). The program does not have to be paused, which makes it the
+quick way to see where a hung one is waiting. `gf` on a frame opens its code.
+
 ## Tests
 
 Java and Kotlin tests run the way IntelliJ runs them: the server finds them,
