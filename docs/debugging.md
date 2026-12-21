@@ -150,6 +150,31 @@ dap.set_breakpoint(vim.fn.input("Condition: "))  -- e.g. i == 42
 dap.set_exception_breakpoints({ "uncaught" })
 ```
 
+## Reload changed classes (hot swap)
+
+`:IntellijServerHotSwap` (or `require("intellij-server.dap").hot_swap()`) puts
+the code you changed into the program being debugged, without restarting it
+(server 1.0.245+). It writes the modified Java and Kotlin buffers, the server
+builds the module and reloads the classes that changed, and a notification
+sums it up: `Reloaded 2 classes`, `No changed classes to reload` or `Reload
+failed: …`. The build's own lines go where the program's output goes. With
+several debug sessions, each one is reloaded.
+
+A standard JVM only takes changes inside method bodies; a new method or field
+makes the reload fail, and the session has to be restarted to run the new code. To
+reload on every save:
+
+```lua
+vim.api.nvim_create_autocmd("BufWritePost", {
+  pattern = { "*.java", "*.kt" },
+  callback = function()
+    if require("dap").session() then
+      require("intellij-server.dap").hot_swap()
+    end
+  end,
+})
+```
+
 ## Thread dump
 
 `:IntellijServerThreadDump` (or `require("intellij-server.dap").thread_dump()`)
