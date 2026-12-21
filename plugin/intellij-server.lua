@@ -125,6 +125,20 @@ end, {
   desc = "Run the test at the cursor, or of the file or module (! to debug it) — requires nvim-dap",
 })
 
+vim.api.nvim_create_user_command("IntellijServerCoverage", function(cmd_opts)
+  if cmd_opts.args == "clear" then
+    require("intellij-server.coverage").clear()
+    return
+  end
+  require("intellij-server.tests").run({ scope = cmd_opts.args ~= "" and cmd_opts.args or "cursor", coverage = true })
+end, {
+  nargs = "?",
+  complete = function()
+    return { "cursor", "file", "module", "clear" }
+  end,
+  desc = "Run the test at the cursor, or of the file or module, and show the lines it covered (clear removes the signs) — requires nvim-dap",
+})
+
 vim.api.nvim_create_user_command("IntellijServerGoToTest", function()
   require("intellij-server.tests").go_to_test()
 end, { desc = "Go to the tests of the class at the cursor, or from a test to what it tests" })

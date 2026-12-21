@@ -7,8 +7,9 @@
 ---   intellij.jvm.resolveTestLaunch { testIds, uniqueIds, tags, profile }
 ---     -> { mainClass, args, runtimeClasspath, runtimeModulePath, file, vmArgs }[]:
 ---        a JVM launch per test framework involved, running IntelliJ's own
----        JUnit starter. `profile` ("run"|"debug") and `vmArgs` came with
----        server 1.0.245.
+---        JUnit starter. `profile` ("run"|"debug"|"coverage") and `vmArgs`
+---        came with server 1.0.245; a coverage launch also carries
+---        `coverageData` (see intellij-server.coverage).
 ---
 --- A launch runs through nvim-dap like a main class (intellij-server.dap):
 --- the adapter builds the module of `file` and runs the starter on the
@@ -184,6 +185,8 @@ end
 ---@field counts { started: integer, failed: integer, skipped: integer }
 ---@field pending string partial last output line
 ---@field launches table[] remaining DAP configurations
+---@field client vim.lsp.Client
+---@field coverage_data string[] the files the launches of a coverage run write
 ---@field exit_code integer?
 ---@field started integer
 
@@ -362,6 +365,9 @@ local function finish(run)
   end
   require("intellij-server.build-log").append({ ("── %s ──"):format(summary) })
   notify(summary, level)
+  if #run.coverage_data > 0 then
+    require("intellij-server.coverage").load(run.client, run.coverage_data, run.items[1].uri, run.label)
+  end
 end
 
 -- Launching ------------------------------------------------------------------
@@ -409,9 +415,10 @@ local function hook_dap()
   end
 end
 
---- Run or debug tests; `items` come from one file or module.
+--- Run or debug tests, or run them measuring the coverage; `items` come from
+--- one file or module.
 ---@param items IntellijTestItem[]
----@param opts { debug?: boolean, label?: string }?
+---@param opts { debug?: boolean, coverage?: boolean, label?: string }?
 function M.run_items(items, opts)
   opts = opts or {}
   if not has_dap then
@@ -441,6 +448,8 @@ function M.run_items(items, opts)
     counts = { started = 0, failed = 0, skipped = 0 },
     pending = "",
     launches = {},
+    client = client,
+    coverage_data = {},
     started = vim.uv.hrtime(),
   }
   for _, item in ipairs(items) do
@@ -450,13 +459,14 @@ function M.run_items(items, opts)
   end
 
   local build_log = require("intellij-server.build-log")
-  build_log.append({ "", ("── %s: %s ──"):format(opts.debug and "debugging" or "running", run.label) })
+  local profile = opts.coverage and "coverage" or opts.debug and "debug" or "run"
+  build_log.append({ "", ("── %s: %s ──"):format(({ coverage = "coverage of", debug = "debugging", run = "running" })[profile], run.label) })
 
   local test_ids = vim.tbl_map(function(item)
     return item.id
   end, items)
   local config = require("intellij-server").config.tests or {}
-  local request = { testIds = test_ids, uniqueIds = {}, tags = config.tags or {}, profile = opts.debug and "debug" or "run" }
+  local request = { testIds = test_ids, uniqueIds = {}, tags = config.tags or {}, profile = profile }
   execute(client, "intellij.jvm.resolveTestLaunch", { request }, function(err, launches)
     if err or type(launches) ~= "table" or #launches == 0 then
       notify(("%s: intellij.jvm.resolveTestLaunch failed: %s"):format(run.label, err or "no way to run these tests"))
@@ -468,6 +478,9 @@ function M.run_items(items, opts)
       local module_paths = vim.list_extend(vim.list_slice(config.module_paths or {}), launch.runtimeModulePath or {})
       -- The VM options the launch itself needs (server 1.0.245+) come last, as in the VS Code client.
       local vm_args = vim.list_extend(vim.list_slice(config.vm_args or {}), launch.vmArgs or {})
+      if type(launch.coverageData) == "string" then
+        table.insert(run.coverage_data, launch.coverageData)
+      end
       table.insert(run.launches, {
         type = "intellij",
         request = "launch",
@@ -486,7 +499,7 @@ function M.run_items(items, opts)
         envFile = config.env_file,
         javaExec = config.java_exec and vim.fn.expand(config.java_exec) or nil,
         cwd = config.cwd and vim.fn.fnamemodify(vim.fn.expand(config.cwd), ":p") or nil,
-        noDebug = not opts.debug,
+        noDebug = profile ~= "debug",
         -- The output comes back as `telemetry` output events: the build's,
         -- then the runner's service messages.
         console = "none",
@@ -503,7 +516,7 @@ end
 --- vim.ui.select over the modules the server has tests for.
 ---@param client vim.lsp.Client
 ---@param module_name string?
----@param opts { debug?: boolean }
+---@param opts { debug?: boolean, coverage?: boolean }
 local function run_module(client, module_name, opts)
   local function run_named(name)
     execute(client, "intellij.jvm.discoverTestsInModule", { name }, function(err, items)
@@ -537,8 +550,8 @@ local function run_module(client, module_name, opts)
   end)
 end
 
---- Run or debug tests of the current buffer.
----@param opts { scope?: "cursor"|"file"|"module", debug?: boolean }?
+--- Run or debug tests of the current buffer, or measure their coverage.
+---@param opts { scope?: "cursor"|"file"|"module", debug?: boolean, coverage?: boolean }?
 function M.run(opts)
   opts = opts or {}
   local bufnr = vim.api.nvim_get_current_buf()

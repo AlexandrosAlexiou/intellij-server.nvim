@@ -21,6 +21,7 @@
 | `:IntellijServerFormat` | Format the buffer with IntelliJ's code-style engine (`:IntellijServerFormat!` runs async) |
 | `:IntellijServerRun [main.Class] [args...]` | Run a main class with program arguments (`:IntellijServerRun!` debugs it) |
 | `:IntellijServerTest [cursor\|file\|module]` | Run the test at the cursor, or every test of the file or module (`:IntellijServerTest!` debugs them) |
+| `:IntellijServerCoverage [cursor\|file\|module\|clear]` | Run the test at the cursor, or every test of the file or module, and mark the lines it covered; `clear` removes the marks (server 1.0.245+) |
 | `:IntellijServerGoToTest` | Go to the tests of the class at the cursor, or from a test to the class it tests; several targets land in the quickfix list (server 1.0.162+) |
 | `:IntellijServerAttach [port]` | Attach the debugger to a JVM over JDWP (default 5005) |
 | `:IntellijServerHotSwap` | Build and reload the changed classes into the debugged program, without restarting it (server 1.0.245+) |

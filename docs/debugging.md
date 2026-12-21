@@ -213,6 +213,24 @@ It also takes `env_file` (a file of `KEY=VALUE` lines; `env` wins), `java_exec`
 `:IntellijServerGoToTest` goes from a class to its tests and from a test back
 to the class it tests (server 1.0.162+).
 
+### Coverage
+
+`:IntellijServerCoverage [cursor|file|module]` runs the same tests with the
+server's coverage agent (JaCoCo; server 1.0.245+) and then shows what they
+reached, in the module of the tests and the modules it depends on:
+
+- a sign on every measured line: `IntellijServerCovered`,
+  `IntellijServerUncovered`, or `IntellijServerPartlyCovered` for a line that
+  ran but not on every branch. The groups link to `Added`, `Removed` and
+  `Changed`; define them to change the colours;
+- a notification with the total, `CalcTest: 71% of lines covered (5/7 in 2
+  files)`, after the one with the test results;
+- a line per file in `:IntellijServerBuildLog`, the least covered first.
+
+A run replaces the marks of the one before, and `:IntellijServerCoverage
+clear` removes them. The server tells whether a line ran, not how often. From
+Lua: `require("intellij-server.tests").run({ scope = "file", coverage = true })`.
+
 The test at the cursor is the last test method declared at or above the cursor
 line, or the class when the cursor is above the first one. `module` runs the
 module the file belongs to; outside a file with tests it asks which module,
